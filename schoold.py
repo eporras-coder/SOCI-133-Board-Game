@@ -1,0 +1,394 @@
+"""
+SCHOOL'D: The Rules of the Game
+A terminal version of our SOCI 133 education board game.
+
+How to run:
+    python schoold.py          -> play one game yourself (you type choices)
+    python schoold.py --auto   -> the computer plays all six families and
+                                  prints the Meritocracy Audit table
+"""
+
+import random
+import sys
+
+# ---------------------------------------------------------------------------
+# 1. GAME DATA
+# Each Starting Background card: starting money, Capital tokens, label,
+# and the reading it is based on.
+# ---------------------------------------------------------------------------
+FAMILIES = {
+    "cultivated": {"name": "The Cultivated", "money": 14, "capital": 5, "label": "GIFTED",
+                   "ability": "Entitlement: miss a Gate by exactly 1 and you still pass",
+                   "source": "Lareau 2002"},
+    "lottery":    {"name": "The Lottery Family", "money": 8, "capital": 3, "label": "",
+                   "ability": "Playground Network: +1 at Gate A",
+                   "source": "Lareau et al. 2016"},
+    "handsoff":   {"name": "Hands-Off Professionals", "money": 12, "capital": 1, "label": "",
+                   "ability": "Two Ships Passing: cards count you as having 1 less Capital",
+                   "source": "Streib 2020"},
+    "strivers":   {"name": "The Strivers", "money": 9, "capital": 2, "label": "",
+                   "ability": "Enrichment First: +1 at every Gate",
+                   "source": "Dhingra 2018"},
+    "natural":    {"name": "Natural Growth", "money": 4, "capital": 1, "label": "",
+                   "ability": "Kin Network: cancel one money loss",
+                   "source": "Lareau 2002"},
+    "blocked":    {"name": "Blocked Opportunity", "money": 2, "capital": 0, "label": "",
+                   "ability": "Organic Capital: +1 token per Work Shift (never usable at Gates)",
+                   "source": "Rios 2012"},
+}
+
+# Career Day payout depends ONLY on your highest credential (credentialism).
+PAYOUT = {"Graduate Degree": 22, "Bachelor's": 18, "Trade Certificate": 13,
+          "Associate": 12, "HS Diploma only": 8}
+
+# Gate targets: you need die + modifiers >= target to pass.
+GATE_TARGET = {"A": 5, "B": 5, "C": 6}
+
+
+# ---------------------------------------------------------------------------
+# 2. THE PLAYER
+# A class keeps all of one player's tokens and history together.
+# ---------------------------------------------------------------------------
+class Player:
+    def __init__(self, key):
+        fam = FAMILIES[key]
+        self.key = key
+        self.name = fam["name"]
+        self.money = fam["money"]
+        self.capital = fam["capital"]
+        self.label = fam["label"]          # "", "GIFTED" or "TROUBLEMAKER"
+        self.start_money = fam["money"]    # saved for the Meritocracy Audit
+        self.start_capital = fam["capital"]
+        self.organic = 0                   # Organic Capital (Blocked Opportunity only)
+        self.test_prep = 0
+        self.good_school = False
+        self.honors = False
+        self.tired = False                 # worked a shift since the last Gate
+        self.loans = 0
+        self.kin_left = 1 if key == "natural" else 0
+        self.credential = "HS Diploma only"
+        self.passed_c = False
+
+    def capital_for_cards(self):
+        """Hands-Off Professionals: cards see 1 less Capital than you hold."""
+        return max(0, self.capital - (1 if self.key == "handsoff" else 0))
+
+    def lose_money(self, amount, reason):
+        """A money loss. Natural Growth can cancel one with Kin Network."""
+        if self.kin_left:
+            self.kin_left = 0
+            say(f"  Kin Network cancels the ${amount} loss ({reason}).")
+        else:
+            self.money -= amount
+            say(f"  -${amount}: {reason}")
+
+    def pay(self, amount, reason):
+        """A required payment. If you can't pay, take Student Loans ($3 now, $5 later)."""
+        while self.money < amount:
+            self.loans += 1
+            self.money += 3
+            say("  Took a Student Loan: +$3 now, owe $5 at Career Day.")
+        self.money -= amount
+        say(f"  Paid ${amount}: {reason}")
+
+
+# ---------------------------------------------------------------------------
+# 3. INPUT / OUTPUT HELPERS
+# In auto mode the computer makes choices, so the same code runs both ways.
+# ---------------------------------------------------------------------------
+AUTO = False
+
+
+def say(text=""):
+    print(text)
+
+
+def roll():
+    return random.randint(1, 6)
+
+
+def choose(prompt, options, auto_pick):
+    """Show numbered options and return the chosen key.
+    options = list of (key, text). auto_pick = key the computer would choose."""
+    say(prompt)
+    for i, (_, text) in enumerate(options, 1):
+        say(f"  {i}. {text}")
+    if AUTO:
+        say(f"  -> chooses: {dict(options)[auto_pick]}")
+        return auto_pick
+    while True:
+        answer = input("  Your choice: ").strip()
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1][0]
+        say("  Please type one of the numbers above.")
+
+
+def zoom_out(text):
+    say(f"  ZOOM OUT: {text}")
+
+
+# ---------------------------------------------------------------------------
+# 4. GATES
+# Gate roll = die + spent Capital + Test Prep + tokens +/- label + ability
+# ---------------------------------------------------------------------------
+def gate(p, letter):
+    target = GATE_TARGET[letter]
+    say(f"\n== GATE {letter} (need {target}+) ==")
+
+    # Optional money shortcuts: money buys certainty.
+    if letter == "A" and p.money >= 5:
+        pick = choose("Buy a house in the good school district for $5?",
+                      [("buy", "Yes, pay $5 and pass automatically"), ("no", "No, roll")],
+                      "buy" if p.money >= 10 else "no")
+        if pick == "buy":
+            p.money -= 5
+            say("  Paid $5. Automatic pass.")
+            return True
+
+    counselor = 0
+    if letter == "C" and p.money >= 4:
+        pick = choose("Hire a private admissions counselor for $4 (+2)?",
+                      [("yes", "Yes"), ("no", "No")], "yes" if p.money >= 8 else "no")
+        if pick == "yes":
+            p.money -= 4
+            counselor = 2
+
+    # Add up every modifier you didn't choose.
+    mods = []
+    if p.test_prep:
+        mods.append(("Test Prep", p.test_prep))
+    if p.label == "GIFTED":
+        mods.append(("GIFTED label", 1))
+    if p.label == "TROUBLEMAKER":
+        mods.append(("TROUBLEMAKER label", -1))
+    if p.good_school and letter in "BC":
+        mods.append(("Good School token", 1))
+    if p.honors and letter == "C":
+        mods.append(("Honors token", 1))
+    if p.tired:
+        mods.append(("Worked a shift (tired)", -1))
+    if p.key == "strivers":
+        mods.append(("Enrichment First", 1))
+    if p.key == "lottery" and letter == "A":
+        mods.append(("Playground Network", 1))
+    if counselor:
+        mods.append(("Admissions counselor", counselor))
+
+    # Decide how much Capital to spend BEFORE rolling.
+    base = sum(v for _, v in mods)
+    say(f"  Without spending Capital you need to roll {target - base}+.")
+    if AUTO:
+        # Computer strategy: spend just enough that a roll of 3+ passes.
+        spend = max(0, min(p.capital, target - base - 3))
+        say(f"  -> spends {spend} Capital")
+    else:
+        spend = -1
+        while not 0 <= spend <= p.capital:
+            raw = input(f"  Spend how many Capital tokens? (0-{p.capital}): ").strip()
+            spend = int(raw) if raw.isdigit() else -1
+    if spend:
+        mods.append(("Capital spent", spend))
+
+    die = roll()
+    total = die + sum(v for _, v in mods)
+    for name, v in mods:
+        say(f"  {name:<24}{v:+d}")
+    say(f"  Rolled {die}. Total {total}.")
+
+    passed = total >= target
+    if not passed and p.key == "cultivated" and total == target - 1:
+        passed = True
+        say("  Missed by 1, but your parent called the school. ENTITLEMENT: pass.")
+
+    # Spent tokens and one-time effects are used up.
+    p.capital -= spend
+    p.test_prep = 0
+    p.tired = False
+    say("  PASS" if passed else "  FAIL")
+    return passed
+
+
+# ---------------------------------------------------------------------------
+# 5. ONE FULL GAME
+# Each step is a scene from our cards. Choices change the path.
+# ---------------------------------------------------------------------------
+def play(key):
+    p = Player(key)
+    fam = FAMILIES[key]
+    say("=" * 60)
+    say(f"You were dealt: {p.name}  (${p.money}, {p.capital} Capital"
+        f"{', ' + p.label if p.label else ''})")
+    say(f"Ability: {fam['ability']}  [{fam['source']}]")
+
+    # ZONE 1 - E2 Saturday Morning (cultural capital)
+    say("\n-- Zone 1: Saturday Morning --")
+    opts = [("b", "Free play with cousins (no cost)")]
+    if p.money >= 3:
+        opts.insert(0, ("a", "Pay $3 for piano and choir (+2 Capital)"))
+    pick = choose("Your parent wants lessons instead of cartoons.", opts,
+                  "a" if p.money >= 6 else "b")
+    if pick == "a":
+        p.money -= 3
+        p.capital += 2
+    zoom_out("Lareau (2002): middle-class kids averaged 4.9 organized activities, poor kids 1.5.")
+
+    # GATE A - Kindergarten Search
+    p.good_school = gate(p, "A")
+    say("  Good School token!" if p.good_school else "  Neighborhood school.")
+
+    # ZONE 2 - E4 Parent-Teacher Conference (labeling)
+    say("\n-- Zone 2: Parent-Teacher Conference --")
+    say("  Your teacher says you never do homework. You did it at home.")
+    if p.capital_for_cards() >= 2:
+        say("  Your parent asks questions and clears it up.")
+    else:
+        die = roll() - (1 if key == "blocked" else 0)
+        if die <= 3:
+            p.label = "" if p.label == "GIFTED" else "TROUBLEMAKER"
+            say(f"  Your parent stays quiet. Roll {die}: label is now {p.label or 'none'}.")
+        else:
+            say(f"  Your parent stays quiet. Roll {die}: the teacher lets it go.")
+    zoom_out("Harold's mother kept her coat zipped and the teacher's version stood (Lareau 2002).")
+
+    # GATE B - Placement Test (tracking)
+    p.honors = gate(p, "B")
+    if p.honors:
+        # ZONE 3a - Advanced Track: time and money to invest
+        say("\n-- Zone 3a: Advanced Track (shorter, no Work Shifts) --")
+        opts = [("skip", "Skip the Enrichment Shop")]
+        if p.money >= 2:
+            opts.insert(0, ("prep", "Buy Test Prep for $2 (+1 at Gate C)"))
+        if choose("Enrichment Shop:", opts, opts[0][0]) == "prep":
+            p.money -= 2
+            p.test_prep += 1
+    else:
+        # ZONE 3b - Standard Track: T3 Rent Is Due
+        say("\n-- Zone 3b: Standard Track -- Rent Is Due --")
+        if p.money < 6:
+            say("  You have less than $6, so you must work extra shifts. +$2, tired at Gate C.")
+            p.money += 2
+            p.tired = True
+            if key == "blocked":
+                p.organic += 1
+        else:
+            if choose("Your family needs help with rent.",
+                      [("work", "Pick up shifts (+$2, -1 at Gate C)"),
+                       ("study", "Keep studying (+1 Test Prep)")], "study") == "work":
+                p.money += 2
+                p.tired = True
+            else:
+                p.test_prep += 1
+        zoom_out("OpenStax p. 479: a student working until 10 p.m. never starts his paper.")
+
+    # T8 The Plant Closes (sociological imagination) - hits everyone under $8
+    say("\n-- The Plant Closes --")
+    if p.money < 8:
+        p.lose_money(2, "the town's biggest employer shut down")
+    else:
+        say("  You have $8+, so you are safe this time.")
+    zoom_out("Mills (1959): one job lost is a personal trouble; millions lost is a public issue.")
+
+    # T1 Dress for the Interview (misrecognition)
+    say("\n-- Dress for the Interview --")
+    opts = [("b", "Go as you are (roll 4+ to get $3)")]
+    if p.capital >= 1:
+        opts.insert(0, ("a", "Spend 1 Capital on a mentor's coaching (+$3)"))
+    if choose("You land a restaurant interview.", opts, opts[0][0]) == "a":
+        p.capital -= 1
+        p.money += 3
+    else:
+        die = roll() - (1 if key == "blocked" else 0)
+        if die >= 4:
+            p.money += 3
+            say(f"  Roll {die}: you get the job. +$3")
+        else:
+            say(f"  Roll {die}: the manager misreads you. No job.")
+    zoom_out("Rios (2012): Ronny's real effort was misread, and he didn't get the job.")
+
+    # GATE C - Graduation and Admissions
+    p.passed_c = gate(p, "C")
+    say("  Everyone takes an HS Diploma.")
+
+    # ZONE 4 - choose a path (credentialism)
+    say("\n-- Zone 4: After high school --")
+    opts = [("cc", "Community College ($2)"), ("trade", "Trade School ($2)"),
+            ("work", "Work Now ($0)")]
+    if p.passed_c:
+        opts.insert(0, ("4yr", "4-Year College ($6)"))
+    path = choose("Choose your path:", opts, "4yr" if p.passed_c else "cc")
+
+    if path == "4yr":
+        p.pay(6, "4-Year tuition")
+        family = 2 if p.start_money >= 8 else 1
+        p.money += family * 2
+        say(f"  Two Family squares: +${family * 2}")
+        p.credential = "Bachelor's"
+        if choose("Grad School for $4?", [("yes", "Yes"), ("no", "No")],
+                  "yes" if p.money >= 4 else "no") == "yes":
+            p.pay(4, "Grad School")
+            p.credential = "Graduate Degree"
+    elif path == "cc":
+        p.pay(2, "Community College tuition")
+        p.money += 4
+        p.organic += 2 if key == "blocked" else 0
+        say("  Two Work Shifts: +$4")
+        die = roll() + p.capital - 1
+        if die >= 5:
+            p.credential = "Bachelor's"
+            say(f"  Transfer roll {die}: you transfer and earn a Bachelor's.")
+        else:
+            p.credential = "Associate"
+            say(f"  Transfer roll {die}: no transfer. You earn an Associate degree.")
+        p.capital = 0
+    else:
+        if path == "trade":
+            p.pay(2, "Trade School tuition")
+            p.credential = "Trade Certificate"
+        p.money += 6
+        p.organic += 3 if key == "blocked" else 0
+        say("  Three Work Shifts: +$6")
+
+    # CAREER DAY + MERITOCRACY AUDIT
+    pay_day = PAYOUT[p.credential]
+    p.money += pay_day
+    p.money -= p.loans * 5
+    final = p.money + p.capital + p.organic
+    merit = final - p.start_money - p.start_capital
+    say("\n== CAREER DAY ==")
+    say(f"  {p.credential} pays ${pay_day}. Loans repaid: -${p.loans * 5}.")
+    say(f"  Final Score {final}  |  Head start {p.start_money + p.start_capital}"
+        f"  |  Merit Score {merit}")
+    return {"family": p.name, "credential": p.credential,
+            "head_start": p.start_money + p.start_capital, "final": final, "merit": merit}
+
+
+# ---------------------------------------------------------------------------
+# 6. MERITOCRACY AUDIT TABLE
+# ---------------------------------------------------------------------------
+def audit(results):
+    say("\n" + "=" * 60)
+    say("MERITOCRACY AUDIT")
+    say(f"{'Family':<26}{'Credential':<19}{'Start':>6}{'Final':>7}{'Merit':>7}")
+    for r in sorted(results, key=lambda r: -r["final"]):
+        say(f"{r['family']:<26}{r['credential']:<19}{r['head_start']:>6}"
+            f"{r['final']:>7}{r['merit']:>7}")
+    winner = max(results, key=lambda r: r["final"])
+    champ = max(results, key=lambda r: r["merit"])
+    say(f"\nWinner (highest Final Score): {winner['family']}")
+    say(f"Merit Champion (most gained from own rolls and choices): {champ['family']}")
+    say("Debrief: did the winner earn it? Personal trouble or public issue?")
+
+
+# ---------------------------------------------------------------------------
+# 7. START THE GAME
+# ---------------------------------------------------------------------------
+if __name__ == "__main__":
+    if "--auto" in sys.argv:
+        AUTO = True
+        random.seed(133)  # same "random" rolls every time, for the demo
+        audit([play(k) for k in FAMILIES])
+    else:
+        say("Welcome to SCHOOL'D. Everyone plays by the same rules.")
+        say("Not everyone starts on the same square.\n")
+        key = random.choice(list(FAMILIES))  # you don't pick your family
+        audit([play(key)])
