@@ -3,7 +3,8 @@ SCHOOL'D: The Rules of the Game
 A terminal version of our SOCI 133 education board game.
 
 How to run:
-    python schoold.py          -> play one game yourself (you type choices)
+    python schoold.py          -> play against computer opponents and/or friends
+                                  at the same computer, then compare scores
     python schoold.py --auto   -> the computer plays all six families and
                                   prints the Meritocracy Audit table
 """
@@ -50,9 +51,11 @@ GATE_TARGET = {"A": 5, "B": 5, "C": 6}
 # A class keeps all of one player's tokens and history together.
 # ---------------------------------------------------------------------------
 class Player:
-    def __init__(self, key):
+    def __init__(self, key, who, auto):
         fam = FAMILIES[key]
         self.key = key
+        self.who = who                     # "Alex" or "Computer 2"
+        self.auto = auto                   # True = the computer makes the choices
         self.name = fam["name"]
         self.money = fam["money"]
         self.capital = fam["capital"]
@@ -96,24 +99,25 @@ class Player:
 # 3. INPUT / OUTPUT HELPERS
 # In auto mode the computer makes choices, so the same code runs both ways.
 # ---------------------------------------------------------------------------
-AUTO = False
+SHOW = True   # set to False to hide a computer player's turn-by-turn output
 
 
 def say(text=""):
-    print(text)
+    if SHOW:
+        print(text)
 
 
 def roll():
     return random.randint(1, 6)
 
 
-def choose(prompt, options, auto_pick):
+def choose(p, prompt, options, auto_pick):
     """Show numbered options and return the chosen key.
     options = list of (key, text). auto_pick = key the computer would choose."""
     say(prompt)
     for i, (_, text) in enumerate(options, 1):
         say(f"  {i}. {text}")
-    if AUTO:
+    if p.auto:
         say(f"  -> chooses: {dict(options)[auto_pick]}")
         return auto_pick
     while True:
@@ -137,7 +141,7 @@ def gate(p, letter):
 
     # Optional money shortcuts: money buys certainty.
     if letter == "A" and p.money >= 5:
-        pick = choose("Buy a house in the good school district for $5?",
+        pick = choose(p, "Buy a house in the good school district for $5?",
                       [("buy", "Yes, pay $5 and pass automatically"), ("no", "No, roll")],
                       "buy" if p.money >= 10 else "no")
         if pick == "buy":
@@ -147,7 +151,7 @@ def gate(p, letter):
 
     counselor = 0
     if letter == "C" and p.money >= 4:
-        pick = choose("Hire a private admissions counselor for $4 (+2)?",
+        pick = choose(p, "Hire a private admissions counselor for $4 (+2)?",
                       [("yes", "Yes"), ("no", "No")], "yes" if p.money >= 8 else "no")
         if pick == "yes":
             p.money -= 4
@@ -177,7 +181,7 @@ def gate(p, letter):
     # Decide how much Capital to spend BEFORE rolling.
     base = sum(v for _, v in mods)
     say(f"  Without spending Capital you need to roll {target - base}+.")
-    if AUTO:
+    if p.auto:
         # Computer strategy: spend just enough that a roll of 3+ passes.
         spend = max(0, min(p.capital, target - base - 3))
         say(f"  -> spends {spend} Capital")
@@ -212,11 +216,11 @@ def gate(p, letter):
 # 5. ONE FULL GAME
 # Each step is a scene from our cards. Choices change the path.
 # ---------------------------------------------------------------------------
-def play(key):
-    p = Player(key)
+def play(key, who, auto):
+    p = Player(key, who, auto)
     fam = FAMILIES[key]
     say("=" * 60)
-    say(f"You were dealt: {p.name}  (${p.money}, {p.capital} Capital"
+    say(f"{who} was dealt: {p.name}  (${p.money}, {p.capital} Capital"
         f"{', ' + p.label if p.label else ''})")
     say(f"Ability: {fam['ability']}  [{fam['source']}]")
 
@@ -225,7 +229,7 @@ def play(key):
     opts = [("b", "Free play with cousins (no cost)")]
     if p.money >= 3:
         opts.insert(0, ("a", "Pay $3 for piano and choir (+2 Capital)"))
-    pick = choose("Your parent wants lessons instead of cartoons.", opts,
+    pick = choose(p, "Your parent wants lessons instead of cartoons.", opts,
                   "a" if p.money >= 6 else "b")
     if pick == "a":
         p.money -= 3
@@ -258,7 +262,7 @@ def play(key):
         opts = [("skip", "Skip the Enrichment Shop")]
         if p.money >= 2:
             opts.insert(0, ("prep", "Buy Test Prep for $2 (+1 at Gate C)"))
-        if choose("Enrichment Shop:", opts, opts[0][0]) == "prep":
+        if choose(p, "Enrichment Shop:", opts, opts[0][0]) == "prep":
             p.money -= 2
             p.test_prep += 1
     else:
@@ -271,7 +275,7 @@ def play(key):
             if key == "blocked":
                 p.organic += 1
         else:
-            if choose("Your family needs help with rent.",
+            if choose(p, "Your family needs help with rent.",
                       [("work", "Pick up shifts (+$2, -1 at Gate C)"),
                        ("study", "Keep studying (+1 Test Prep)")], "study") == "work":
                 p.money += 2
@@ -293,7 +297,7 @@ def play(key):
     opts = [("b", "Go as you are (roll 4+ to get $3)")]
     if p.capital >= 1:
         opts.insert(0, ("a", "Spend 1 Capital on a mentor's coaching (+$3)"))
-    if choose("You land a restaurant interview.", opts, opts[0][0]) == "a":
+    if choose(p, "You land a restaurant interview.", opts, opts[0][0]) == "a":
         p.capital -= 1
         p.money += 3
     else:
@@ -315,7 +319,7 @@ def play(key):
             ("work", "Work Now ($0)")]
     if p.passed_c:
         opts.insert(0, ("4yr", "4-Year College ($6)"))
-    path = choose("Choose your path:", opts, "4yr" if p.passed_c else "cc")
+    path = choose(p, "Choose your path:", opts, "4yr" if p.passed_c else "cc")
 
     if path == "4yr":
         p.pay(6, "4-Year tuition")
@@ -323,7 +327,7 @@ def play(key):
         p.money += family * 2
         say(f"  Two Family squares: +${family * 2}")
         p.credential = "Bachelor's"
-        if choose("Grad School for $4?", [("yes", "Yes"), ("no", "No")],
+        if choose(p, "Grad School for $4?", [("yes", "Yes"), ("no", "No")],
                   "yes" if p.money >= 4 else "no") == "yes":
             p.pay(4, "Grad School")
             p.credential = "Graduate Degree"
@@ -358,7 +362,7 @@ def play(key):
     say(f"  {p.credential} pays ${pay_day}. Loans repaid: -${p.loans * 5}.")
     say(f"  Final Score {final}  |  Head start {p.start_money + p.start_capital}"
         f"  |  Merit Score {merit}")
-    return {"family": p.name, "credential": p.credential,
+    return {"who": who, "family": p.name, "credential": p.credential,
             "head_start": p.start_money + p.start_capital, "final": final, "merit": merit}
 
 
@@ -368,15 +372,31 @@ def play(key):
 def audit(results):
     say("\n" + "=" * 60)
     say("MERITOCRACY AUDIT")
-    say(f"{'Family':<26}{'Credential':<19}{'Start':>6}{'Final':>7}{'Merit':>7}")
-    for r in sorted(results, key=lambda r: -r["final"]):
-        say(f"{r['family']:<26}{r['credential']:<19}{r['head_start']:>6}"
-            f"{r['final']:>7}{r['merit']:>7}")
-    winner = max(results, key=lambda r: r["final"])
+    say(f"{'Rank':<5}{'Player':<12}{'Family':<25}{'Credential':<18}"
+        f"{'Start':>6}{'Final':>7}{'Merit':>7}")
+    ranked = sorted(results, key=lambda r: -r["final"])
+    for i, r in enumerate(ranked, 1):
+        say(f"{i:<5}{r['who']:<12}{r['family']:<25}{r['credential']:<18}"
+            f"{r['head_start']:>6}{r['final']:>7}{r['merit']:>7}")
+    winner = ranked[0]
+    loser = ranked[-1]
     champ = max(results, key=lambda r: r["merit"])
-    say(f"\nWinner (highest Final Score): {winner['family']}")
-    say(f"Merit Champion (most gained from own rolls and choices): {champ['family']}")
+    say(f"\nWinner (highest Final Score): {winner['who']} as {winner['family']}")
+    say(f"Last place: {loser['who']} as {loser['family']}")
+    say(f"Merit Champion (most gained from own rolls and choices): "
+        f"{champ['who']} as {champ['family']}")
     say("Debrief: did the winner earn it? Personal trouble or public issue?")
+
+
+def ask_number(prompt, low, high, default):
+    """Ask for a whole number in a range; Enter gives the default."""
+    while True:
+        raw = input(f"{prompt} ({low}-{high}, Enter = {default}): ").strip()
+        if raw == "":
+            return default
+        if raw.isdigit() and low <= int(raw) <= high:
+            return int(raw)
+        print("  Please type a number in that range.")
 
 
 # ---------------------------------------------------------------------------
@@ -384,11 +404,46 @@ def audit(results):
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     if "--auto" in sys.argv:
-        AUTO = True
-        random.seed(133)  # same "random" rolls every time, for the demo
-        audit([play(k) for k in FAMILIES])
+        # Demo mode: the computer plays all six families, with fixed rolls.
+        random.seed(133)
+        results = [play(k, f"Computer {i}", True) for i, k in enumerate(FAMILIES, 1)]
+        audit(results)
     else:
         say("Welcome to SCHOOL'D. Everyone plays by the same rules.")
         say("Not everyone starts on the same square.\n")
-        key = random.choice(list(FAMILIES))  # you don't pick your family
-        audit([play(key)])
+
+        # Who is playing? People at this computer take turns; the rest are computers.
+        humans = ask_number("How many people are playing at this computer?", 1, 6, 1)
+        names = []
+        for i in range(1, humans + 1):
+            name = input(f"Name of player {i}: ").strip() or f"Player {i}"
+            names.append(name[:11])
+        max_cpu = 6 - humans
+        cpus = ask_number("How many computer opponents?", 0, max_cpu, min(3, max_cpu))
+        watch = cpus and input("Watch the computer turns step by step? (y/N): ").strip().lower() == "y"
+
+        # Deal families at random, without repeats: you don't pick your family.
+        deck = list(FAMILIES)
+        random.shuffle(deck)
+        seats = [(n, False) for n in names] + [(f"Computer {i}", True) for i in range(1, cpus + 1)]
+
+        # Like the board game, the player dealt the most money goes first.
+        dealt = sorted(zip(deck, seats), key=lambda d: -FAMILIES[d[0]]["money"])
+        say("\nTurn order (richest family goes first):")
+        for key, (who, _) in dealt:
+            say(f"  {who}: {FAMILIES[key]['name']} (${FAMILIES[key]['money']})")
+
+        results = []
+        for key, (who, auto) in dealt:
+            if auto and not watch:
+                SHOW = False                      # play the computer's game quietly
+            elif not auto:
+                input(f"\n{who}, press Enter to start your game...")
+            r = play(key, who, auto)
+            SHOW = True
+            if auto and not watch:
+                say(f"\n{who} ({r['family']}) finished: {r['credential']}, "
+                    f"Final Score {r['final']}")
+            results.append(r)
+
+        audit(results)
