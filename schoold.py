@@ -72,6 +72,24 @@ class Player:
         self.credential = "HS Diploma only"
         self.passed_c = False
 
+    def status(self):
+        """One line showing everything this player holds right now."""
+        parts = [f"Money ${self.money}", f"Capital {self.capital}"]
+        if self.key == "blocked":
+            parts.append(f"Organic {self.organic}")
+        parts.append(f"Label {self.label or 'none'}")
+        if self.test_prep:
+            parts.append(f"Test Prep {self.test_prep}")
+        if self.good_school:
+            parts.append("Good School")
+        if self.honors:
+            parts.append("Honors")
+        if self.loans:
+            parts.append(f"Loans {self.loans} (owe ${self.loans * 5})")
+        if self.tired:
+            parts.append("Tired (-1 at next Gate)")
+        return "[ " + " | ".join(parts) + " ]"
+
     def capital_for_cards(self):
         """Hands-Off Professionals: cards see 1 less Capital than you hold."""
         return max(0, self.capital - (1 if self.key == "handsoff" else 0))
@@ -127,6 +145,12 @@ def choose(p, prompt, options, auto_pick):
         say("  Please type one of the numbers above.")
 
 
+def scene(p, title):
+    """Start a new step: print its title, then the player's current holdings."""
+    say(f"\n-- {title} --")
+    say(f"   {p.who} {p.status()}")
+
+
 def zoom_out(text):
     say(f"  ZOOM OUT: {text}")
 
@@ -138,6 +162,7 @@ def zoom_out(text):
 def gate(p, letter):
     target = GATE_TARGET[letter]
     say(f"\n== GATE {letter} (need {target}+) ==")
+    say(f"   {p.who} {p.status()}")
 
     # Optional money shortcuts: money buys certainty.
     if letter == "A" and p.money >= 5:
@@ -225,7 +250,7 @@ def play(key, who, auto):
     say(f"Ability: {fam['ability']}  [{fam['source']}]")
 
     # ZONE 1 - E2 Saturday Morning (cultural capital)
-    say("\n-- Zone 1: Saturday Morning --")
+    scene(p, "Zone 1: Saturday Morning")
     opts = [("b", "Free play with cousins (no cost)")]
     if p.money >= 3:
         opts.insert(0, ("a", "Pay $3 for piano and choir (+2 Capital)"))
@@ -241,7 +266,7 @@ def play(key, who, auto):
     say("  Good School token!" if p.good_school else "  Neighborhood school.")
 
     # ZONE 2 - E4 Parent-Teacher Conference (labeling)
-    say("\n-- Zone 2: Parent-Teacher Conference --")
+    scene(p, "Zone 2: Parent-Teacher Conference")
     say("  Your teacher says you never do homework. You did it at home.")
     if p.capital_for_cards() >= 2:
         say("  Your parent asks questions and clears it up.")
@@ -258,7 +283,7 @@ def play(key, who, auto):
     p.honors = gate(p, "B")
     if p.honors:
         # ZONE 3a - Advanced Track: time and money to invest
-        say("\n-- Zone 3a: Advanced Track (shorter, no Work Shifts) --")
+        scene(p, "Zone 3a: Advanced Track (shorter, no Work Shifts)")
         opts = [("skip", "Skip the Enrichment Shop")]
         if p.money >= 2:
             opts.insert(0, ("prep", "Buy Test Prep for $2 (+1 at Gate C)"))
@@ -267,7 +292,7 @@ def play(key, who, auto):
             p.test_prep += 1
     else:
         # ZONE 3b - Standard Track: T3 Rent Is Due
-        say("\n-- Zone 3b: Standard Track -- Rent Is Due --")
+        scene(p, "Zone 3b: Standard Track -- Rent Is Due")
         if p.money < 6:
             say("  You have less than $6, so you must work extra shifts. +$2, tired at Gate C.")
             p.money += 2
@@ -285,7 +310,7 @@ def play(key, who, auto):
         zoom_out("OpenStax p. 479: a student working until 10 p.m. never starts his paper.")
 
     # T8 The Plant Closes (sociological imagination) - hits everyone under $8
-    say("\n-- The Plant Closes --")
+    scene(p, "The Plant Closes")
     if p.money < 8:
         p.lose_money(2, "the town's biggest employer shut down")
     else:
@@ -293,7 +318,7 @@ def play(key, who, auto):
     zoom_out("Mills (1959): one job lost is a personal trouble; millions lost is a public issue.")
 
     # T1 Dress for the Interview (misrecognition)
-    say("\n-- Dress for the Interview --")
+    scene(p, "Dress for the Interview")
     opts = [("b", "Go as you are (roll 4+ to get $3)")]
     if p.capital >= 1:
         opts.insert(0, ("a", "Spend 1 Capital on a mentor's coaching (+$3)"))
@@ -314,7 +339,7 @@ def play(key, who, auto):
     say("  Everyone takes an HS Diploma.")
 
     # ZONE 4 - choose a path (credentialism)
-    say("\n-- Zone 4: After high school --")
+    scene(p, "Zone 4: After high school")
     opts = [("cc", "Community College ($2)"), ("trade", "Trade School ($2)"),
             ("work", "Work Now ($0)")]
     if p.passed_c:
@@ -359,6 +384,7 @@ def play(key, who, auto):
     final = p.money + p.capital + p.organic
     merit = final - p.start_money - p.start_capital
     say("\n== CAREER DAY ==")
+    say(f"   {p.who} {p.status()}")
     say(f"  {p.credential} pays ${pay_day}. Loans repaid: -${p.loans * 5}.")
     say(f"  Final Score {final}  |  Head start {p.start_money + p.start_capital}"
         f"  |  Merit Score {merit}")
