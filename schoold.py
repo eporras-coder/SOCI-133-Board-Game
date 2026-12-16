@@ -18,7 +18,7 @@ import sys
 # and the reading it is based on.
 # ---------------------------------------------------------------------------
 FAMILIES = {
-    "cultivated": {"name": "The Cultivated", "money": 14, "capital": 5, "label": "GIFTED",
+    "cultivated": {"name": "The Cultivated", "money": 13, "capital": 5, "label": "GIFTED",
                    "ability": "Entitlement: miss a Gate by exactly 1 and you still pass",
                    "source": "Lareau 2002"},
     "lottery":    {"name": "The Lottery Family", "money": 8, "capital": 3, "label": "",
@@ -71,6 +71,8 @@ class Player:
         self.kin_left = 1 if key == "natural" else 0
         self.credential = "HS Diploma only"
         self.passed_c = False
+        self.bonus = 0                     # one-time bonus from a card, used at the next Gate
+        self.judged = False                # has had a Teacher's Judgment roll yet
 
     def status(self):
         """One line showing everything this player holds right now."""
@@ -88,6 +90,8 @@ class Player:
             parts.append(f"Loans {self.loans} (owe ${self.loans * 5})")
         if self.tired:
             parts.append("Tired (-1 at next Gate)")
+        if self.bonus:
+            parts.append(f"Card bonus +{self.bonus} at next Gate")
         return "[ " + " | ".join(parts) + " ]"
 
     def capital_for_cards(self):
@@ -164,24 +168,6 @@ def gate(p, letter):
     say(f"\n== GATE {letter} (need {target}+) ==")
     say(f"   {p.who} {p.status()}")
 
-    # Optional money shortcuts: money buys certainty.
-    if letter == "A" and p.money >= 5:
-        pick = choose(p, "Buy a house in the good school district for $5?",
-                      [("buy", "Yes, pay $5 and pass automatically"), ("no", "No, roll")],
-                      "buy" if p.money >= 10 else "no")
-        if pick == "buy":
-            p.money -= 5
-            say("  Paid $5. Automatic pass.")
-            return True
-
-    counselor = 0
-    if letter == "C" and p.money >= 4:
-        pick = choose(p, "Hire a private admissions counselor for $4 (+2)?",
-                      [("yes", "Yes"), ("no", "No")], "yes" if p.money >= 8 else "no")
-        if pick == "yes":
-            p.money -= 4
-            counselor = 2
-
     # Add up every modifier you didn't choose.
     mods = []
     if p.test_prep:
@@ -200,8 +186,29 @@ def gate(p, letter):
         mods.append(("Enrichment First", 1))
     if p.key == "lottery" and letter == "A":
         mods.append(("Playground Network", 1))
-    if counselor:
-        mods.append(("Admissions counselor", counselor))
+    if p.bonus:
+        mods.append(("Card bonus", p.bonus))
+    needed = target - sum(v for _, v in mods)   # roll needed with no extra help
+
+    # Optional money shortcuts: money buys certainty.
+    # (The computer only buys one when it would need to roll 4 or more.)
+    if letter == "A" and p.money >= 5:
+        pick = choose(p, f"You need to roll {needed}+. Buy a house in the good school district for $5?",
+                      [("buy", "Yes, pay $5 and pass automatically"), ("no", "No, roll")],
+                      "buy" if p.money >= 10 and needed > 3 else "no")
+        if pick == "buy":
+            p.money -= 5
+            p.bonus = 0
+            say("  Paid $5. Automatic pass.")
+            return True
+
+    if letter == "C" and p.money >= 4:
+        pick = choose(p, f"You need to roll {needed}+. Hire a private admissions counselor for $4 (+2)?",
+                      [("yes", "Yes"), ("no", "No")],
+                      "yes" if p.money >= 8 and needed > 3 else "no")
+        if pick == "yes":
+            p.money -= 4
+            mods.append(("Admissions counselor", 2))
 
     # Decide how much Capital to spend BEFORE rolling.
     base = sum(v for _, v in mods)
@@ -232,9 +239,44 @@ def gate(p, letter):
     # Spent tokens and one-time effects are used up.
     p.capital -= spend
     p.test_prep = 0
+    p.bonus = 0
     p.tired = False
     say("  PASS" if passed else "  FAIL")
     return passed
+
+
+def teachers_judgment(p):
+    """Roll on the Teacher's Judgment table from the rules.
+    +1 if you hold 3+ Capital, -1 if TROUBLEMAKER, and Blocked Opportunity's
+    first Teacher's Judgment roll is at -1."""
+    die = roll()
+    mods = []
+    if p.capital >= 3:
+        mods.append(("3+ Capital", 1))
+    if p.label == "TROUBLEMAKER":
+        mods.append(("TROUBLEMAKER", -1))
+    if p.key == "blocked" and not p.judged:
+        mods.append(("Blocked Opportunity, first roll", -1))
+    p.judged = True
+    total = die + sum(v for _, v in mods)
+    detail = "".join(f", {v:+d} ({n})" for n, v in mods)
+    say(f"  Rolled {die}{detail} = {total}.")
+    if total <= 2:
+        if p.label == "GIFTED":
+            p.label = ""
+            say("  You lose your GIFTED label.")
+        else:
+            p.label = "TROUBLEMAKER"
+            say("  You are labeled TROUBLEMAKER.")
+    elif total >= 6:
+        if p.label == "TROUBLEMAKER":
+            p.label = ""
+            say("  Your TROUBLEMAKER label is removed.")
+        else:
+            p.label = "GIFTED"
+            say("  You are labeled GIFTED.")
+    else:
+        say("  No change.")
 
 
 # ---------------------------------------------------------------------------
@@ -261,6 +303,18 @@ def play(key, who, auto):
         p.capital += 2
     zoom_out("Lareau (2002): middle-class kids averaged 4.9 organized activities, poor kids 1.5.")
 
+    # ZONE 1 - E1 The Secret Waitlist (cultural capital)
+    scene(p, "Zone 1: The Secret Waitlist")
+    say("  At an open house, the principal mentions his waitlist goes in the order")
+    say("  forms reach his office. The district website never says this.")
+    if p.capital_for_cards() >= 2:
+        p.bonus += 2
+        say("  You have 2+ Capital: you leave the tour and drop off your form now. +2 at Gate A.")
+    else:
+        say("  You have less than 2 Capital: you miss the hint. No effect.")
+    zoom_out("Lareau et al. (2016): one mother dropped off her form mid-tour and was 7th in the pile;"
+             " a mother who applied a week later did not get in.")
+
     # GATE A - Kindergarten Search
     p.good_school = gate(p, "A")
     say("  Good School token!" if p.good_school else "  Neighborhood school.")
@@ -271,17 +325,32 @@ def play(key, who, auto):
     if p.capital_for_cards() >= 2:
         say("  Your parent asks questions and clears it up.")
     else:
-        die = roll() - (1 if key == "blocked" else 0)
-        if die <= 3:
+        die = roll()
+        total = die
+        shown = f"Rolled {die}"
+        if total <= 3:
             p.label = "" if p.label == "GIFTED" else "TROUBLEMAKER"
-            say(f"  Your parent stays quiet. Roll {die}: label is now {p.label or 'none'}.")
+            say(f"  Your parent stays quiet. {shown}: label is now {p.label or 'none'}.")
         else:
-            say(f"  Your parent stays quiet. Roll {die}: the teacher lets it go.")
+            say(f"  Your parent stays quiet. {shown}: the teacher lets it go.")
     zoom_out("Harold's mother kept her coat zipped and the teacher's version stood (Lareau 2002).")
+
+    # ZONE 2 - E7 The Hidden Curriculum (cultural capital)
+    scene(p, "Zone 2: The Hidden Curriculum")
+    say("  Your class rewards kids who raise hands, ask \"why?\" and negotiate deadlines.")
+    if p.capital_for_cards() >= 3:
+        p.capital += 1
+        say("  You have 3+ Capital: you already talk this way at home. +1 Capital.")
+    else:
+        say("  You have less than 3 Capital: roll on the Teacher's Judgment table.")
+        teachers_judgment(p)
+    zoom_out("OpenStax p. 479: the hidden curriculum is never graded but always noticed,"
+             " and it favors students with more cultural capital.")
 
     # GATE B - Placement Test (tracking)
     p.honors = gate(p, "B")
     if p.honors:
+        say("  Passed the Placement Test: Advanced Track + Honors token (+1 at Gate C).")
         # ZONE 3a - Advanced Track: time and money to invest
         scene(p, "Zone 3a: Advanced Track (shorter, no Work Shifts)")
         opts = [("skip", "Skip the Enrichment Shop")]
@@ -312,6 +381,7 @@ def play(key, who, auto):
     # T8 The Plant Closes (sociological imagination) - hits everyone under $8
     scene(p, "The Plant Closes")
     if p.money < 8:
+        say("  This hits every player with less than $8. It is not a choice.")
         p.lose_money(2, "the town's biggest employer shut down")
     else:
         say("  You have $8+, so you are safe this time.")
@@ -326,13 +396,50 @@ def play(key, who, auto):
         p.capital -= 1
         p.money += 3
     else:
-        die = roll() - (1 if key == "blocked" else 0)
-        if die >= 4:
+        die = roll()
+        penalty = 1 if key == "blocked" else 0
+        total = die - penalty
+        shown = f"Rolled {die}" + (f", -1 (Blocked Opportunity) = {total}" if penalty else "")
+        if total >= 4:
             p.money += 3
-            say(f"  Roll {die}: you get the job. +$3")
+            say(f"  {shown}: you get the job. +$3")
         else:
-            say(f"  Roll {die}: the manager misreads you. No job.")
+            say(f"  {shown}: the manager misreads you. No job.")
     zoom_out("Rios (2012): Ronny's real effort was misread, and he didn't get the job.")
+
+    # T4 SAT Prep Course (meritocracy)
+    scene(p, "SAT Prep Course")
+    opts = [("b", "Use free practice tests (roll 5-6 for +1 Test Prep)")]
+    if p.money >= 3:
+        opts.insert(0, ("a", "Pay $3 for the course (+2 Test Prep)"))
+    if choose(p, "A prep company promises a big score jump.", opts,
+              "a" if p.money >= 5 else "b") == "a":
+        p.money -= 3
+        p.test_prep += 2
+        say("  Paid $3. +2 Test Prep.")
+    else:
+        die = roll()
+        if die >= 5:
+            p.test_prep += 1
+            say(f"  Rolled {die}: the free tests helped. +1 Test Prep.")
+        else:
+            say(f"  Rolled {die}: no gain.")
+    zoom_out("OpenStax Ch. 6 and p. 479: wealthy families hire tutors and test prep, and many"
+             " argue the SAT sorts by cultural knowledge more than intelligence.")
+
+    # T5 Vitamin B (cultural capital / connections) - a Network card
+    scene(p, "Vitamin B (Network card)")
+    say("  A family friend who went to a selective college offers to write you a letter.")
+    if key in ("cultivated", "handsoff"):
+        p.bonus += 2
+        say("  Your family knows people like this. +2 at Gate C.")
+    elif key == "lottery":
+        p.bonus += 1
+        say("  A friend of a friend helps a little. +1 at Gate C.")
+    else:
+        say("  Your family has no such friend. No effect.")
+    zoom_out("Lareau (2002): 93% of middle-class parents knew a teacher, vs. 36% of poor families."
+             " Dhingra (2018): immigrant parents knew they lacked the 'secret handshake.'")
 
     # GATE C - Graduation and Admissions
     p.passed_c = gate(p, "C")
@@ -345,6 +452,20 @@ def play(key, who, auto):
     if p.passed_c:
         opts.insert(0, ("4yr", "4-Year College ($6)"))
     path = choose(p, "Choose your path:", opts, "4yr" if p.passed_c else "cc")
+
+    # T6 The Job Now Needs a Degree (credentialism)
+    scene(p, "The Job Now Needs a Degree")
+    say("  The job you wanted used to need a diploma. Now it needs a bachelor's,")
+    say("  but the work hasn't changed.")
+    if path == "4yr":
+        p.capital += 1
+        say("  You're on the 4-Year path: +1 Capital.")
+    elif path == "cc":
+        p.lose_money(1, "credential inflation")
+    else:
+        p.lose_money(2, "credential inflation")
+    zoom_out("OpenStax p. 481: credentialism treats a degree as the label of skill. When the same"
+             " job needs more paper, families who can pay for more paper pull ahead.")
 
     if path == "4yr":
         p.pay(6, "4-Year tuition")
@@ -361,13 +482,15 @@ def play(key, who, auto):
         p.money += 4
         p.organic += 2 if key == "blocked" else 0
         say("  Two Work Shifts: +$4")
-        die = roll() + p.capital - 1
-        if die >= 5:
+        die = roll()
+        total = die + p.capital - 1
+        shown = f"Rolled {die}, +{p.capital} Capital, -1 (tired from shifts) = {total}"
+        if total >= 5:
             p.credential = "Bachelor's"
-            say(f"  Transfer roll {die}: you transfer and earn a Bachelor's.")
+            say(f"  Transfer: {shown}. You transfer and earn a Bachelor's.")
         else:
             p.credential = "Associate"
-            say(f"  Transfer roll {die}: no transfer. You earn an Associate degree.")
+            say(f"  Transfer: {shown}. No transfer. You earn an Associate degree.")
         p.capital = 0
     else:
         if path == "trade":
@@ -381,11 +504,16 @@ def play(key, who, auto):
     pay_day = PAYOUT[p.credential]
     p.money += pay_day
     p.money -= p.loans * 5
-    final = p.money + p.capital + p.organic
+    # Cultural Capital only pays off when you spend it to open a door, so unspent
+    # tokens are worth nothing here. Organic Capital still counts: schools never
+    # let you spend it, but it is real skill (Rios 2012).
+    final = p.money + p.organic
     merit = final - p.start_money - p.start_capital
     say("\n== CAREER DAY ==")
     say(f"   {p.who} {p.status()}")
     say(f"  {p.credential} pays ${pay_day}. Loans repaid: -${p.loans * 5}.")
+    if p.capital:
+        say(f"  {p.capital} unspent Capital tokens: worth $0 now. Capital only pays when you use it.")
     say(f"  Final Score {final}  |  Head start {p.start_money + p.start_capital}"
         f"  |  Merit Score {merit}")
     return {"who": who, "family": p.name, "credential": p.credential,
