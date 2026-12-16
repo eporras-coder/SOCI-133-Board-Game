@@ -10,11 +10,7 @@ How to run:
 import random
 import sys
 
-# ---------------------------------------------------------------------------
-# 1. GAME DATA
-# Each Starting Background card: starting money, Capital tokens, label,
-# and the reading it is based on.
-# ---------------------------------------------------------------------------
+
 FAMILIES = {
     "cultivated": {"name": "The Cultivated", "money": 13, "capital": 5, "label": "GIFTED",
                    "ability": "Entitlement: miss a Gate by exactly 1 and you still pass",
@@ -36,11 +32,11 @@ FAMILIES = {
                    "source": "Rios 2012"},
 }
 
-# Career Day payout depends ONLY on your highest credential (credentialism).
+
 PAYOUT = {"Graduate Degree": 22, "Bachelor's": 18, "Trade Certificate": 13,
           "Associate": 12, "HS Diploma only": 8}
 
-# Gate targets: you need die + bonuses >= target to pass.
+
 GATE_TARGET = {"A": 5, "B": 5, "C": 6}
 GATE_NAME = {"A": "Kindergarten Search", "B": "Placement Test",
              "C": "Graduation and College Admissions"}
@@ -57,35 +53,31 @@ HOW SCHOOL'D WORKS
 """
 
 
-# ---------------------------------------------------------------------------
-# 2. THE PLAYER
-# A class keeps all of one player's tokens together.
-# ---------------------------------------------------------------------------
 class Player:
     def __init__(self, key, who, auto):
         fam = FAMILIES[key]
         self.key = key
-        self.who = who                     # "Alex" or "Computer 2"
-        self.auto = auto                   # True = the computer makes the choices
+        self.who = who
+        self.auto = auto
         self.name = fam["name"]
         self.money = fam["money"]
         self.capital = fam["capital"]
-        self.label = fam["label"]          # "", "GIFTED" or "TROUBLEMAKER"
+        self.label = fam["label"]
         self.label_from = "your family card" if fam["label"] else ""
-        self.start_money = fam["money"]    # saved for the Meritocracy Audit
+        self.start_money = fam["money"]
         self.start_capital = fam["capital"]
-        self.organic = 0                   # Organic Capital (Blocked Opportunity only)
+        self.organic = 0
         self.test_prep = 0
         self.good_school = False
         self.honors = False
-        self.tired = False                 # worked extra shifts since the last Gate
+        self.tired = False
         self.loans = 0
         self.kin_left = 1 if key == "natural" else 0
         self.credential = "HS Diploma only"
         self.passed_c = False
-        self.bonus = 0                     # one-time bonus from a card, used at the next Gate
-        self.bonus_from = ""               # which card gave it
-        self.judged = False                # has had a Teacher's Judgment roll yet
+        self.bonus = 0
+        self.bonus_from = ""
+        self.judged = False
 
     def status(self):
         """One line showing everything this player holds right now."""
@@ -139,11 +131,7 @@ class Player:
         say(f"  You pay ${amount} for {reason}. Money is now ${self.money}.")
 
 
-# ---------------------------------------------------------------------------
-# 3. INPUT / OUTPUT HELPERS
-# The same choose() works for people (it asks) and computers (it picks).
-# ---------------------------------------------------------------------------
-SHOW = True   # set to False to hide a computer player's turn-by-turn output
+SHOW = True
 
 
 def say(text=""):
@@ -177,16 +165,11 @@ def scene(p, title):
     say(f"   {p.who} {p.status()}")
 
 
-# ---------------------------------------------------------------------------
-# 4. GATES
-# Gate roll = die + bonuses (+1 per Capital token you choose to spend)
-# ---------------------------------------------------------------------------
 def gate(p, letter):
     target = GATE_TARGET[letter]
     say(f"\n== GATE {letter}: {GATE_NAME[letter]} (need {target} or more) ==")
     say(f"   {p.who} {p.status()}")
 
-    # List every bonus and where it came from.
     mods = []
     if p.label == "GIFTED":
         mods.append((1, f"GIFTED label (from {p.label_from})"))
@@ -215,11 +198,10 @@ def gate(p, letter):
                 say(f"    {v:+d}  {why}")
         else:
             say("  You have no bonuses.")
-        return target - base   # the lowest die roll that passes
+        return target - base
 
     needed = show_needed()
 
-    # Already passing on any roll? Then nothing needs to be spent.
     if needed <= 1:
         say(f"  Your bonuses already reach {target}. You pass no matter what you roll.")
         return finish_gate(p, letter, True, spend=0)
@@ -229,8 +211,6 @@ def gate(p, letter):
     else:
         say(f"  You need to roll {needed} or higher.")
 
-    # Optional money shortcuts: money buys certainty.
-    # (The computer only buys one when it would need to roll 4 or more.)
     if letter == "A" and p.money >= 5:
         pick = choose(p, "  Shortcut: buy a house in the good school's district for $5?",
                       [("buy", "Yes: pay $5 and pass without rolling"), ("no", "No: roll")],
@@ -254,11 +234,10 @@ def gate(p, letter):
                 return finish_gate(p, letter, True, spend=0)
             say(f"  Now you need to roll {needed} or higher.")
 
-    # Decide how much Capital to spend BEFORE rolling.
     if p.capital == 0:
         spend = 0
     elif p.auto:
-        spend = max(0, min(p.capital, needed - 3))   # just enough that a 3 passes
+        spend = max(0, min(p.capital, needed - 3))
         if spend:
             say(f"  {p.who} spends {spend} Capital.")
     else:
@@ -337,10 +316,6 @@ def teachers_judgment(p):
         say("  Nothing changes.")
 
 
-# ---------------------------------------------------------------------------
-# 5. ONE FULL GAME
-# Each step is a card from the packet. Choices change the path.
-# ---------------------------------------------------------------------------
 def play(key, who, auto):
     p = Player(key, who, auto)
     fam = FAMILIES[key]
@@ -349,7 +324,6 @@ def play(key, who, auto):
         f"{', ' + p.label if p.label else ''})")
     say(f"Family ability: {fam['ability']}")
 
-    # E2 Saturday Morning (cultural capital) - Lareau 2002
     scene(p, "Saturday Morning (card E2)")
     opts = [("b", "Free play with cousins (free, no Capital)")]
     if p.money >= 3:
@@ -360,7 +334,6 @@ def play(key, who, auto):
         p.capital += 2
         say(f"  Lessons: -$3, +2 Capital.")
 
-    # E1 The Secret Waitlist (cultural capital) - Lareau et al. 2016
     scene(p, "The Secret Waitlist (card E1)")
     say("  The principal hints that his waitlist goes in the order forms arrive.")
     if p.capital_for_cards() >= 2:
@@ -370,12 +343,10 @@ def play(key, who, auto):
     else:
         say("  Your parent misses the hint. No effect.")
 
-    # GATE A - Kindergarten Search
     p.good_school = gate(p, "A")
     say("  You get into the good school: Good School token (+1 at Gates B and C)."
         if p.good_school else "  You go to the neighborhood school.")
 
-    # E3 Parent-Teacher Conference (labeling) - Lareau 2002
     scene(p, "Parent-Teacher Conference (card E3)")
     say("  Your teacher says you never do homework. You did it at home.")
     if p.capital_for_cards() >= 2:
@@ -393,7 +364,6 @@ def play(key, who, auto):
         else:
             say(f"  Your parent stays quiet. You rolled {die} (4-6 is safe): the teacher lets it go.")
 
-    # E4 The Hidden Curriculum (cultural capital) - OpenStax 16.2
     scene(p, "The Hidden Curriculum (card E4)")
     say("  Your class rewards kids who raise hands, ask \"why?\" and negotiate deadlines.")
     if p.capital_for_cards() >= 3:
@@ -403,7 +373,6 @@ def play(key, who, auto):
         say("  You don't talk this way at home, so the teacher judges you. Roll:")
         teachers_judgment(p)
 
-    # GATE B - Placement Test (tracking)
     p.honors = gate(p, "B")
     if p.honors:
         say("  Advanced Track: a shorter path with no work shifts, plus an Honors token (+1 at Gate C).")
@@ -417,7 +386,7 @@ def play(key, who, auto):
             say(f"  -$2, +1 Test Prep.")
     else:
         say("  Standard Track: a longer path with work shifts.")
-        # T2 Rent Is Due (sociological imagination) - OpenStax 16.2
+
         scene(p, "Rent Is Due (card T2)")
         say("  Your family needs help with rent this month.")
         if p.money < 6:
@@ -437,7 +406,6 @@ def play(key, who, auto):
             p.test_prep += 1
             say("  +1 Test Prep.")
 
-    # T6 The Plant Closes (sociological imagination) - Mills 1959
     scene(p, "The Plant Closes (card T6, hits every player)")
     say("  The town's biggest employer shuts down and many parents lose their jobs.")
     if p.money < 8:
@@ -446,7 +414,6 @@ def play(key, who, auto):
     else:
         say("  Your family has $8 or more saved, so it gets through without losing money.")
 
-    # T1 Dress for the Interview (misrecognition) - Rios 2012
     scene(p, "Dress for the Interview (card T1)")
     opts = [("b", "Go as you are (roll 4 or higher to get the job: +$3)")]
     if p.capital >= 1:
@@ -466,7 +433,6 @@ def play(key, who, auto):
         else:
             say(f"  {shown}. The manager misreads you. No job.")
 
-    # T3 SAT Prep Course (meritocracy) - OpenStax Ch. 6 and 16.2
     scene(p, "SAT Prep Course (card T3)")
     opts = [("b", "Use free practice tests (roll 5 or 6 for +1 Test Prep)")]
     if p.money >= 3:
@@ -484,7 +450,6 @@ def play(key, who, auto):
         else:
             say(f"  You rolled {die}: no gain.")
 
-    # T4 Vitamin B (connections) - Lareau 2002; Dhingra 2018
     scene(p, "Vitamin B (card T4)")
     say("  A family friend who went to a selective college can write you a letter.")
     if key in ("cultivated", "handsoff"):
@@ -498,13 +463,11 @@ def play(key, who, auto):
     else:
         say("  Your family doesn't know anyone like this. No effect.")
 
-    # GATE C - Graduation and Admissions
     p.passed_c = gate(p, "C")
     say("  Everyone gets an HS Diploma. "
         + ("You can choose any path, including 4-Year College."
            if p.passed_c else "4-Year College is closed to you."))
 
-    # Choose a path (credentialism)
     scene(p, "After high school")
     opts = [("cc", "Community College ($2): Associate, or transfer for a Bachelor's"),
             ("trade", "Trade School ($2): Trade Certificate"),
@@ -513,7 +476,6 @@ def play(key, who, auto):
         opts.insert(0, ("4yr", "4-Year College ($6): Bachelor's, option for Grad School"))
     path = choose(p, "  Choose your path:", opts, "4yr" if p.passed_c else "cc")
 
-    # T5 The Job Now Needs a Degree (credentialism) - OpenStax 16.2
     scene(p, "The Job Now Needs a Degree (card T5)")
     say("  Jobs that used to need a diploma now ask for a bachelor's, for the same work.")
     if path == "4yr":
@@ -561,13 +523,10 @@ def play(key, who, auto):
         p.organic += 3 if key == "blocked" else 0
         say("  You work three shifts: +$6.")
 
-    # CAREER DAY + MERITOCRACY AUDIT
     pay_day = PAYOUT[p.credential]
     p.money += pay_day
     p.money -= p.loans * 5
-    # Cultural Capital only pays off when you spend it, so unspent tokens are
-    # worth nothing here. Organic Capital still counts: schools never let you
-    # spend it, but it is real skill (Rios 2012).
+
     final = p.money + p.organic
     head_start = p.start_money + p.start_capital
     merit = final - head_start
@@ -586,9 +545,6 @@ def play(key, who, auto):
             "head_start": head_start, "final": final, "merit": merit}
 
 
-# ---------------------------------------------------------------------------
-# 6. MERITOCRACY AUDIT TABLE
-# ---------------------------------------------------------------------------
 def audit(results):
     say("\n" + "=" * 60)
     say("MERITOCRACY AUDIT")
@@ -618,12 +574,9 @@ def ask_number(prompt, low, high, default):
         print("  Please type a number in that range.")
 
 
-# ---------------------------------------------------------------------------
-# 7. START THE GAME
-# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     if "--auto" in sys.argv:
-        # Demo mode: the computer plays all six families, with fixed rolls.
+
         random.seed(133)
         say(HOW_TO_READ)
         results = [play(k, f"Computer {i}", True) for i, k in enumerate(FAMILIES, 1)]
@@ -633,7 +586,6 @@ if __name__ == "__main__":
         say("Not everyone starts on the same square.")
         say(HOW_TO_READ)
 
-        # Who is playing? People at this computer take turns; the rest are computers.
         humans = ask_number("How many people are playing at this computer?", 1, 6, 1)
         names = []
         for i in range(1, humans + 1):
@@ -643,12 +595,10 @@ if __name__ == "__main__":
         cpus = ask_number("How many computer opponents?", 0, max_cpu, min(3, max_cpu))
         watch = cpus and input("Watch the computer turns step by step? (y/N): ").strip().lower() == "y"
 
-        # Deal families at random, without repeats: you don't pick your family.
         deck = list(FAMILIES)
         random.shuffle(deck)
         seats = [(n, False) for n in names] + [(f"Computer {i}", True) for i in range(1, cpus + 1)]
 
-        # Like the board game, the player dealt the most money goes first.
         dealt = sorted(zip(deck, seats), key=lambda d: -FAMILIES[d[0]]["money"])
         say("\nTurn order (richest family goes first):")
         for key, (who, _) in dealt:
@@ -657,7 +607,7 @@ if __name__ == "__main__":
         results = []
         for key, (who, auto) in dealt:
             if auto and not watch:
-                SHOW = False                      # play the computer's game quietly
+                SHOW = False
             elif not auto:
                 input(f"\n{who}, press Enter to start your game...")
             r = play(key, who, auto)
