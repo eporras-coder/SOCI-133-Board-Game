@@ -5,8 +5,6 @@ A terminal version of our SOCI 133 education board game.
 How to run:
     python schoold.py          -> play against computer opponents and/or friends
                                   at the same computer, then compare scores
-    python schoold.py --auto   -> the computer plays all six families and
-                                  prints the Meritocracy Audit table
 """
 
 import random
